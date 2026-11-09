@@ -953,7 +953,7 @@ STATEMENTS_CASES = [
     # because what the collector compiles them to is what this case pins.
     StatementsCase(
         name="BuiltIn",
-        reason="The built-in mappings convert the GPU exporters' units, then rename every series they map.",
+        reason="The built-in mappings convert the GPU exporters' units, then rename every series they map, including the picker's request and error counters.",
         mappings=list(stacks.BUILTIN_MAPPINGS),
         want=(
             [
@@ -992,6 +992,8 @@ STATEMENTS_CASES = [
                 'set(datapoint.attributes["status"], "server_error") where metric.name == "sglang:http_responses_total" and datapoint.attributes["status_code"] == "500"',
                 'set(datapoint.attributes["status"], "server_error") where metric.name == "sglang:http_responses_total" and datapoint.attributes["status_code"] == "503"',
                 'delete_key(datapoint.attributes, "status_code") where metric.name == "sglang:http_responses_total"',
+                'set(datapoint.attributes["reason"], datapoint.attributes["error_code"]) where metric.name == "llm_d_epp_request_error_total"',
+                'delete_key(datapoint.attributes, "error_code") where metric.name == "llm_d_epp_request_error_total"',
             ],
             [
                 'set(metric.name, "modelplane_frontend_request_duration_seconds") where metric.name == "gen_ai_server_request_duration_seconds"',
@@ -1029,6 +1031,8 @@ STATEMENTS_CASES = [
                 'set(metric.name, "modelplane_engine_requests_total") where metric.name == "sglang:prompt_tokens_histogram_count"',
                 'set(metric.name, "modelplane_engine_responses_total") where metric.name == "sglang:http_responses_total"',
                 'set(metric.name, "modelplane_route_decision_seconds") where metric.name == "llm_d_epp_scheduler_e2e_duration_seconds"',
+                'set(metric.name, "modelplane_route_requests_total") where metric.name == "llm_d_epp_request_total"',
+                'set(metric.name, "modelplane_route_request_errors_total") where metric.name == "llm_d_epp_request_error_total"',
                 'set(metric.name, "modelplane_gpu_memory_used_bytes") where metric.name == "DCGM_FI_DEV_FB_USED"',
                 'set(metric.name, "modelplane_gpu_memory_free_bytes") where metric.name == "DCGM_FI_DEV_FB_FREE"',
                 'set(metric.name, "modelplane_gpu_compute_active_ratio") where metric.name == "DCGM_FI_PROF_GR_ENGINE_ACTIVE"',
