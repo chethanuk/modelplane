@@ -107,3 +107,44 @@ def test_cpu_taint_matches(leg: str) -> None:
         f"{COMPOSITIONS[leg]} labels CPU pools {consts['_LABEL_CPU']}=true, "
         f"but the {leg} leg's fake CPU nodes carry {clouds.CLOUDS[leg].cpu_labels}"
     )
+
+
+STACKS = ROOT / "functions" / "compose-serving-stack" / "function" / "stacks" / "clouds"
+
+
+def chart_namespaces(cloud: str) -> dict[str, str]:
+    """Return chart name to namespace for every Chart in a cloud's stack source.
+
+    Parsed from source for the same reason as constants(). A generated stack
+    (stacks/clouds/generated/aicr/) wins over a hand-written one.
+    """
+    path = STACKS / "generated" / "aicr" / f"{cloud}.py"
+    if not path.exists():
+        path = STACKS / f"{cloud}.py"
+    charts = {}
+    for node in ast.walk(ast.parse(path.read_text())):
+        if not isinstance(node, ast.Call):
+            continue
+        kwargs = {kw.arg: kw.value for kw in node.keywords}
+        chart, namespace = kwargs.get("chart"), kwargs.get("namespace")
+        if isinstance(chart, ast.Constant) and isinstance(namespace, ast.Constant):
+            charts[chart.value] = namespace.value
+    return charts
+
+
+@pytest.mark.parametrize("leg", sorted(clouds.CLOUDS))
+def test_nvsentinel_daemonsets_are_waited_for(leg: str) -> None:
+    """A leg whose stack installs nvsentinel waits for its DaemonSets.
+
+    The placement audits list pods once the fan-out waits are done, so an
+    nvsentinel DaemonSet missing from expected_daemonsets can land its pods
+    after the audits looked, and a misplaced one never fails them.
+    """
+    namespace = chart_namespaces(clouds.CLOUDS[leg].cloud.lower()).get("nvsentinel")
+    if namespace is None:
+        return
+    waited = [ds for ds in clouds.CLOUDS[leg].expected_daemonsets if ds.startswith(f"{namespace}/")]
+    assert waited, (
+        f"the {leg} stack installs nvsentinel into {namespace}, "
+        f"but the {leg} leg's expected_daemonsets waits for none of its DaemonSets"
+    )
