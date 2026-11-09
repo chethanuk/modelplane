@@ -20,3 +20,37 @@ spec:
     capacity:
       # The example driver publishes 80Gi per device; the >= 20Gi selector matches.
       memory: { value: "80Gi" }
+---
+# The decoy pools' classes (bring-up fakes their nodes with KWOK). Same driver
+# as synthetic-gpu, but declared below the mock engine's >= 20Gi selector -
+# 16Gi just under it - so the fleet scheduler must reject both pools and a
+# replica placed on one is a scheduling bug the placement test catches.
+apiVersion: modelplane.ai/v1alpha1
+kind: InferenceClass
+metadata:
+  name: synthetic-gpu-small
+spec:
+  description: "Decoy fake GPU, 8Gi, below the e2e model's selector"
+  devices:
+  - name: gpu
+    claim: DRA
+    driver: gpu.example.com
+    deviceClassName: gpu.example.com
+    count: 1
+    capacity:
+      memory: { value: "8Gi" }
+---
+apiVersion: modelplane.ai/v1alpha1
+kind: InferenceClass
+metadata:
+  name: synthetic-gpu-medium
+spec:
+  description: "Decoy fake GPU, 16Gi, just below the e2e model's selector"
+  devices:
+  - name: gpu
+    claim: DRA
+    driver: gpu.example.com
+    deviceClassName: gpu.example.com
+    count: 1
+    capacity:
+      memory: { value: "16Gi" }

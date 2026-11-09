@@ -2,7 +2,9 @@
 # creates that cluster, builds the referenced kubeconfig Secret in
 # modelplane-system (--internal address, reachable from the control plane's
 # provider pods over the shared kind network), and labels its node
-# modelplane.ai/pool=gpu-synthetic.
+# modelplane.ai/pool=gpu-synthetic. gpu-small and gpu-medium are decoys: KWOK
+# fakes one tainted node each, and their classes miss the model's selector, so
+# a replica that lands there was placed wrong.
 apiVersion: modelplane.ai/v1alpha1
 kind: InferenceCluster
 metadata:
@@ -19,4 +21,10 @@ spec:
   nodePools:
   - name: gpu-synthetic
     className: synthetic-gpu
+    nodeCount: 1
+  - name: gpu-small
+    className: synthetic-gpu-small
+    nodeCount: 1
+  - name: gpu-medium
+    className: synthetic-gpu-medium
     nodeCount: 1
