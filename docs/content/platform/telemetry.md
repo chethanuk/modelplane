@@ -30,15 +30,18 @@ A series about a deployment also has `deployment`, `replica`, `namespace`,
 `engine`, and `role` labels. On a prefill/decode deployment, an engine's series also
 has a `phase` label, `Prefill` or `Decode`.
 
-The gateway's `modelplane_frontend_*` series have no `deployment` label. They
-carry the model instead: `gen_ai_original_model` is the model the caller sent,
-`<namespace>/<service>`, and `gen_ai_request_model` is the deployment the gateway
-sent the request to, `<namespace>/<deployment>`.
-`modelplane_frontend_requests_active` is counted per `ModelService` instead. It
-has a `service` label, and the same `namespace` label as an engine's series:
-the team's namespace as it's mirrored on the inference cluster, such as
-`mp-ml-team-51733`. The namespace in `gen_ai_original_model` is the team's own,
-such as `ml-team`, so the two don't join on it.
+The gateway's latency series, `modelplane_frontend_request_duration_seconds`,
+`modelplane_frontend_ttft_seconds`, and `modelplane_frontend_tpot_seconds`, have
+no `deployment` label. They name the model instead: `service` is the model the
+caller sent, `<namespace>/<service>`, and `model` is the deployment the
+gateway sent the request to, `<namespace>/<deployment>`. For an external
+endpoint, `model` is the endpoint's `spec.model` when set, and otherwise the
+caller's name, the same as `service`.
+`modelplane_frontend_requests_active` is counted per `ModelService` instead. Its
+`service` label is the service's name alone, and it has the same `namespace`
+label as an engine's series: the team's namespace as it's mirrored on the
+inference cluster, such as `mp-ml-team-51733`. The namespace in the latency
+series' `service` is the team's own, such as `ml-team`, so the two don't join on it.
 
 Each replica publishes its own series, so combine them in your query. Which
 combination is right follows from what the metric measures:
@@ -274,7 +277,15 @@ fleet-wide p99 of time to first token, which requires streaming traffic:
 
 ```promql
 histogram_quantile(0.99, sum by (le) (
-  rate(modelplane_frontend_ttft_seconds_bucket{gen_ai_request_model="ml-team/qwen3-8b"}[5m])))
+  rate(modelplane_frontend_ttft_seconds_bucket{model="ml-team/qwen3-8b"}[5m])))
+```
+
+Each deployment's share of a service's traffic, such as during a canary:
+
+```promql
+sum by (model) (rate(modelplane_frontend_request_duration_seconds_count{service="ml-team/assistant"}[5m]))
+  / ignoring (model) group_left
+sum (rate(modelplane_frontend_request_duration_seconds_count{service="ml-team/assistant"}[5m]))
 ```
 
 Modelplane has no dashboards of its own. What it exports is counters and histogram buckets, and
@@ -376,7 +387,7 @@ kind: MetricMapping
 metadata:
   name: vllm-kv-offload
 spec:
-  metrics:
+  transform:
   - from: vllm:kv_offload_store_bytes_total
     to: modelplane_kv_offload_store_bytes_total
   - from: vllm:kv_offload_load_bytes_total
@@ -387,11 +398,11 @@ spec:
     to: modelplane_kv_offload_load_seconds_total
 ```
 
-SGLang publishes `modelplane_requests_running` and `modelplane_requests_waiting` more
-than once per engine under `--enable-priority-scheduling`, once in total and once per
-priority, and once per tensor-parallel rank under
-`--enable-metrics-for-all-schedulers`. With either flag, a sum over them counts each
-request more than once. Keeping only one of those series is tracked in
+With `--enable-priority-scheduling`, SGLang publishes its running and waiting counts
+once in total and once per priority. The built-in mapping selects only the total. With
+`--enable-metrics-for-all-schedulers`, it also publishes them once per tensor-parallel
+rank, and a sum over `modelplane_requests_running` or `modelplane_requests_waiting`
+counts each request more than once. Keeping one series per rank is tracked in
 [#549](https://github.com/modelplaneai/modelplane/issues/549).
 
 Because the gateway, not the engine, measures the `modelplane_frontend_*` series, they
@@ -405,7 +416,7 @@ kind: MetricMapping
 metadata:
   name: my-engine
 spec:
-  metrics:
+  transform:
   - from: my_engine_queued_requests
     to: modelplane_requests_waiting
   - from: my_engine_kv_transfer_ms
@@ -433,6 +444,18 @@ so `to` must end in `_total`.
 Rename only where the measurements agree. If two engines' histograms share a name and
 their buckets disagree, a quantile over them is wrong rather than approximate.
 
+When an engine publishes the same count more than once, such as a total beside a
+breakdown of it, `select` keeps only the series to count. Selection runs before any
+rename, so a `select` entry's `from` is always the name the engine emits. A `transform`
+entry's `from` is the name at that point, which can be a built-in's `modelplane_` name.
+`In` keeps series whose label value is one of `values`, and `DoesNotExist` keeps series
+without the label. An empty label counts as absent, as it does in Prometheus.
+
+A selection applies to the metric wherever it appears. When several mappings select the
+same metric, a series is kept only if every one of them keeps it, so one metric can't
+feed two names with different selections. The collector doesn't keep `le`, `quantile`,
+`job` or `instance` as series labels, so a `select` can't name them.
+
 ### Examples
 
 ```yaml
@@ -441,8 +464,18 @@ kind: MetricMapping
 metadata:
   name: my-engine
 spec:
-  metrics:
+  # Only the total, which the engine publishes without a priority label
+  # beside a series per priority.
+  select:
+  - from: my_engine_running_requests
+    labels:
+    - name: priority
+      operator: DoesNotExist
+
+  transform:
   # A plain rename.
+  - from: my_engine_running_requests
+    to: modelplane_requests_running
   - from: my_engine_queued_requests
     to: modelplane_requests_waiting
 
@@ -568,7 +601,7 @@ kind: MetricMapping
 metadata:
   name: dcgm-interconnect
 spec:
-  metrics:
+  transform:
   - from: DCGM_FI_PROF_PCIE_TX_BYTES
     to: modelplane_gpu_pcie_transmit_bytes_per_second
   - from: DCGM_FI_PROF_PCIE_RX_BYTES

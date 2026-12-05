@@ -53,6 +53,17 @@ _GATEWAY = {
     "gen_ai_server_time_per_output_token_seconds": "modelplane_frontend_tpot_seconds",
 }
 
+# Which model each request was for, under the names design/telemetry.md gives
+# them. The route matches on <namespace>/<service>, the name the caller sent.
+# A deployment's endpoint overrides it with <namespace>/<deployment>, and an
+# external endpoint with its spec.model when set; one without spec.model keeps
+# the caller's name. model stays whole rather than split into namespace and
+# deployment, because an external name such as Qwen/Qwen3-8B has the same shape.
+_GATEWAY_LABELS = [
+    {"name": "service", "from": "gen_ai_original_model"},
+    {"name": "model", "from": "gen_ai_request_model"},
+]
+
 # The front door's own count of requests in flight to each model, which the
 # collector keeps for the fleet gateway's model routes only (see
 # collector._IN_FLIGHT). The engines' running and waiting requests well above
@@ -94,6 +105,16 @@ _SGLANG = {
     "sglang:time_to_first_token_seconds": "modelplane_sglang_ttft_seconds",
     "sglang:http_requests_active": "modelplane_engine_requests_active",
 }
+
+# Under --enable-priority-scheduling SGLang publishes its running and waiting
+# counts once as a total, with an empty priority, and again per priority, so
+# only the total is kept. Not tp_rank 0 for --enable-metrics-for-all-schedulers:
+# under DP attention each group's first rank publishes its own count, and only
+# one of them is tp_rank 0.
+_SGLANG_SELECT: list[dict[str, object]] = [
+    {"from": name, "labels": [{"name": "priority", "operator": "DoesNotExist"}]}
+    for name in ("sglang:num_running_reqs", "sglang:num_queue_reqs")
+]
 
 # Each engine's prompt and generation token histograms, taken as counters: the
 # prompt and generated tokens of the requests it finished, and from the prompt
@@ -237,6 +258,8 @@ def _mapping(
     tokens: tuple[str, str] | None = None,
     extra: tuple[dict[str, object], ...] = (),
     types: dict[str, str] | None = None,
+    labels: list[dict[str, str]] | None = None,
+    select: list[dict[str, object]] | None = None,
 ) -> v1alpha1.MetricMapping:
     units = units or {}
     types = types or {}
@@ -244,6 +267,7 @@ def _mapping(
         {"from": src, "to": dst}
         | ({"fromUnit": units[src]} if src in units else {})
         | ({"fromType": types[src]} if src in types else {})
+        | ({"labels": labels} if labels else {})
         for src, dst in pairs.items()
     ]
     if tokens:
@@ -251,7 +275,7 @@ def _mapping(
     metrics += extra
     return v1alpha1.MetricMapping(
         metadata=metav1.ObjectMeta(name=name),
-        spec=v1alpha1.Spec(metrics=[v1alpha1.Metric.model_validate(m) for m in metrics]),
+        spec=v1alpha1.Spec.model_validate({"transform": metrics} | ({"select": select} if select else {})),
     )
 
 
@@ -263,10 +287,12 @@ def mappings() -> list[v1alpha1.MetricMapping]:
     operator's do, and a built-in that breaks breaks the path everyone uses.
     """
     return [
-        _mapping("modelplane-gateway", _GATEWAY),
+        _mapping("modelplane-gateway", _GATEWAY, labels=_GATEWAY_LABELS),
         _mapping("modelplane-gateway-proxy", _GATEWAY_PROXY),
         _mapping("modelplane-vllm", _VLLM, tokens=_VLLM_TOKENS, extra=(_VLLM_RESPONSES,)),
-        _mapping("modelplane-sglang", _SGLANG, tokens=_SGLANG_TOKENS, extra=(_SGLANG_RESPONSES,)),
+        _mapping(
+            "modelplane-sglang", _SGLANG, tokens=_SGLANG_TOKENS, extra=(_SGLANG_RESPONSES,), select=_SGLANG_SELECT
+        ),
         _mapping("modelplane-picker", _PICKER),
         _mapping("modelplane-gpu", _GPU, _GPU_UNITS),
         _mapping("modelplane-gpu-amd", _AMD_GPU, _AMD_GPU_UNITS, types=_AMD_GPU_TYPES),

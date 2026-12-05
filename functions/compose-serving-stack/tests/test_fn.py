@@ -1404,6 +1404,7 @@ def _collector_config(
                     "memory_limiter",
                     "resource/cluster",
                     "transform/identity",
+                    "filter/select",
                     "transform/modelplane",
                     "groupbyattrs/identity",
                     "filter/modelplane",
@@ -1660,6 +1661,16 @@ def _collector_config(
                     }
                 ]
             },
+            # SGLang publishes its running and waiting counts as a total and again per
+            # priority, so the built-in keeps only the total.
+            "filter/select": {
+                "metrics": {
+                    "datapoint": [
+                        'metric.name == "sglang:num_running_reqs" and datapoint.attributes["priority"] != nil and datapoint.attributes["priority"] != ""',
+                        'metric.name == "sglang:num_queue_reqs" and datapoint.attributes["priority"] != nil and datapoint.attributes["priority"] != ""',
+                    ]
+                }
+            },
             "transform/modelplane": {
                 "metric_statements": [
                     # The engines' token histograms as counters, extracted ahead of the
@@ -1694,6 +1705,18 @@ def _collector_config(
                     {
                         "context": "datapoint",
                         "statements": [
+                            'set(datapoint.attributes["service"], datapoint.attributes["gen_ai_original_model"]) where metric.name == "gen_ai_server_request_duration_seconds"',
+                            'delete_key(datapoint.attributes, "gen_ai_original_model") where metric.name == "gen_ai_server_request_duration_seconds"',
+                            'set(datapoint.attributes["model"], datapoint.attributes["gen_ai_request_model"]) where metric.name == "gen_ai_server_request_duration_seconds"',
+                            'delete_key(datapoint.attributes, "gen_ai_request_model") where metric.name == "gen_ai_server_request_duration_seconds"',
+                            'set(datapoint.attributes["service"], datapoint.attributes["gen_ai_original_model"]) where metric.name == "gen_ai_server_time_to_first_token_seconds"',
+                            'delete_key(datapoint.attributes, "gen_ai_original_model") where metric.name == "gen_ai_server_time_to_first_token_seconds"',
+                            'set(datapoint.attributes["model"], datapoint.attributes["gen_ai_request_model"]) where metric.name == "gen_ai_server_time_to_first_token_seconds"',
+                            'delete_key(datapoint.attributes, "gen_ai_request_model") where metric.name == "gen_ai_server_time_to_first_token_seconds"',
+                            'set(datapoint.attributes["service"], datapoint.attributes["gen_ai_original_model"]) where metric.name == "gen_ai_server_time_per_output_token_seconds"',
+                            'delete_key(datapoint.attributes, "gen_ai_original_model") where metric.name == "gen_ai_server_time_per_output_token_seconds"',
+                            'set(datapoint.attributes["model"], datapoint.attributes["gen_ai_request_model"]) where metric.name == "gen_ai_server_time_per_output_token_seconds"',
+                            'delete_key(datapoint.attributes, "gen_ai_request_model") where metric.name == "gen_ai_server_time_per_output_token_seconds"',
                             'set(datapoint.attributes["direction"], "input") where metric.name == "vllm:request_prompt_tokens_sum"',
                             'set(datapoint.attributes["direction"], "output") where metric.name == "vllm:request_generation_tokens_sum"',
                             'set(datapoint.attributes["reason"], datapoint.attributes["finished_reason"]) where metric.name == "vllm:request_success_total"',
@@ -4746,7 +4769,7 @@ COMPOSE_CASES = [
                         service_extensions=None,
                     ),
                     "collector": _collector(
-                        config_hash="be9842417e13d6c1",
+                        config_hash="26d000b898c0494e",
                         volumes=[{"name": "config", "configMap": {"name": "modelplane-collector"}}],
                         volume_mounts=[{"name": "config", "mountPath": "/conf"}],
                         env_from=None,
@@ -5065,7 +5088,7 @@ COMPOSE_CASES = [
                         ready=fnv1.READY_TRUE,
                     ),
                     "collector": _collector(
-                        config_hash="5d3c556be06d8ca8",
+                        config_hash="0f1408e362938181",
                         volumes=[
                             {"name": "config", "configMap": {"name": "modelplane-collector"}},
                             {"name": "credentials-primary", "secret": {"secretName": "telemetry-credentials"}},
@@ -5352,7 +5375,7 @@ COMPOSE_CASES = [
                         service_extensions=None,
                     ),
                     "collector": _collector(
-                        config_hash="0a72aaee56455e72",
+                        config_hash="621d49e427ca27b6",
                         volumes=[{"name": "config", "configMap": {"name": "modelplane-collector"}}],
                         volume_mounts=[{"name": "config", "mountPath": "/conf"}],
                         env_from=None,
@@ -5615,7 +5638,7 @@ COMPOSE_CASES = [
                         service_extensions=None,
                     ),
                     "collector": _collector(
-                        config_hash="57e31b8f680bd6d3",
+                        config_hash="624035afa8fac6ba",
                         volumes=[{"name": "config", "configMap": {"name": "modelplane-collector"}}],
                         volume_mounts=[{"name": "config", "mountPath": "/conf"}],
                         env_from=None,
@@ -5824,7 +5847,7 @@ COMPOSE_CASES = [
                                     "kind": "MetricMapping",
                                     "metadata": {"name": "stale"},
                                     "spec": {
-                                        "metrics": [
+                                        "transform": [
                                             {
                                                 "from": "old_engine_transfer",
                                                 "to": "modelplane_request_kv_transfer_seconds",
@@ -5906,7 +5929,7 @@ COMPOSE_CASES = [
                         service_extensions=None,
                     ),
                     "collector": _collector(
-                        config_hash="be9842417e13d6c1",
+                        config_hash="26d000b898c0494e",
                         volumes=[{"name": "config", "configMap": {"name": "modelplane-collector"}}],
                         volume_mounts=[{"name": "config", "mountPath": "/conf"}],
                         env_from=None,
